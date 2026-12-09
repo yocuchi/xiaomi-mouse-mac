@@ -106,9 +106,11 @@ var rAnchorX: CGFloat = 0
 var rLastDir = 0, mLastDir = 0, lastScroll = Date.distantPast
 var rightMiddleMode: String? = nil
 
+extension String { func leading(_ n: Int) -> String { String(repeating: "0", count: max(0, n - count)) + self } }
 let hidCB: IOHIDReportCallback = { _, _, _, _, id, report, len in
     guard id == 3, len >= 2 else { return }
     let now = report[1]
+    if now != sideState { emit("HID crudo: botones = 0b" + String(now, radix: 2).leading(8) + "  (bit0 izq, bit1 der, bit2 central, bit3 atrás, bit4 adelante)") }
     for (mask, button, name) in sideMap {
         let was = sideState & mask != 0, isDown = now & mask != 0
         guard was != isDown else { continue }
