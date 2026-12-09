@@ -41,6 +41,45 @@ struct ActionRow: View {
     }
 }
 
+struct TestZone: View {
+    @State private var lines: [String] = []
+    @State private var dry = true
+    let timer = Timer.publish(every: 0.3, on: .main, in: .common).autoconnect()
+    static let flag = "/tmp/xiaomi-test-on", events = "/tmp/xiaomi-events.log"
+
+    func setFlag() { try? (dry ? "dry" : "live").write(toFile: Self.flag, atomically: true, encoding: .utf8) }
+    func refresh() {
+        let t = (try? String(contentsOfFile: Self.events, encoding: .utf8)) ?? ""
+        lines = Array(t.split(separator: "\n").suffix(14).map(String.init))
+    }
+
+    var body: some View {
+        GroupBox(label: Text("Zona de pruebas").font(.headline)) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Pulsa, arrastra o gira la rueda con el ratón: abajo ves lo que recibe el servicio y qué gesto detecta. Sirve también para ver si el sistema envía el arrastre central.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Toggle("Solo mostrar, sin ejecutar las acciones (no cambia de escritorio ni toca el volumen)", isOn: $dry)
+                    .onChange(of: dry) { _, _ in setFlag() }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        if lines.isEmpty { Text("Esperando eventos…").foregroundStyle(.secondary) }
+                        ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
+                            Text(l.replacingOccurrences(of: "\t", with: "  ")).font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(l.contains("gesto") || l.contains("lateral") ? Color.green : Color.primary)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(6)
+                }
+                .frame(height: 190).background(Color.black.opacity(0.06)).cornerRadius(6)
+                Button("Limpiar") { try? "".write(toFile: Self.events, atomically: true, encoding: .utf8); lines = [] }
+            }.padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .onAppear { setFlag(); refresh() }
+        .onDisappear { try? FileManager.default.removeItem(atPath: Self.flag) }
+        .onReceive(timer) { _ in refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in try? FileManager.default.removeItem(atPath: Self.flag) }
+    }
+}
+
 struct ContentView: View {
     @State private var cfg = Config.load()
     @State private var status = ""
@@ -74,6 +113,7 @@ struct ContentView: View {
                     Button("Monitorización…") { sh(["/usr/bin/open", "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"]) }
                     Button("Reiniciar servicio") { sh(["/bin/launchctl", "kickstart", "-k", "gui/\(getuid())/com.local.xiaomi-side-buttons"]) }
                 }
+                TestZone()
                 ForEach(groups, id: \.self) { g in
                     GroupBox(label: Text(g).font(.headline)) {
                         VStack(alignment: .leading, spacing: 8) {

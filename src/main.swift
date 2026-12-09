@@ -19,6 +19,27 @@ let VERT_DISTANCE: CGFloat = 140
 
 func log(_ s: String) { FileHandle.standardError.write((s + "\n").data(using: .utf8)!) }
 
+// ---------- Zona de pruebas: la GUI crea TEST_FLAG y lee EVENTS_LOG ----------
+let TEST_FLAG = "/tmp/xiaomi-test-on", EVENTS_LOG = "/tmp/xiaomi-events.log"
+var testMode = false, dryRun = false
+func updateTestMode() {
+    let on = FileManager.default.fileExists(atPath: TEST_FLAG)
+    if on && !testMode { try? "".write(toFile: EVENTS_LOG, atomically: true, encoding: .utf8) }
+    testMode = on
+    dryRun = on && ((try? String(contentsOfFile: TEST_FLAG, encoding: .utf8)) ?? "").hasPrefix("dry")
+}
+let tsFmt: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss.SSS"; return f }()
+func emit(_ s: String) {
+    guard testMode, let h = FileHandle(forWritingAtPath: EVENTS_LOG) else { return }
+    h.seekToEndOfFile()
+    h.write((tsFmt.string(from: Date()) + "\t" + s + "\n").data(using: .utf8)!)
+    h.closeFile()
+}
+func fire(_ gesture: String, _ act: String) {
+    emit("gesto \(gesture) → \(act == "default" ? "comportamiento normal" : act == "none" ? "nada" : act)")
+    if isActive(act) { postKey(act) }
+}
+
 // ---------- Configuración (recarga en caliente) ----------
 var cfg = Config.load()
 var cfgStamp: Date? = nil
@@ -54,6 +75,7 @@ func postMedia(_ name: String) {
 }
 
 func postKey(_ combo: String) {
+    if dryRun { return }          // zona de pruebas en modo "solo mostrar"
     if combo.hasPrefix("media:") { postMedia(String(combo.dropFirst(6))); return }
     guard let (code, flags) = parseCombo(combo) else { log("atajo no válido: \(combo)"); return }
     for down in [true, false] {
@@ -97,6 +119,7 @@ let hidCB: IOHIDReportCallback = { _, _, _, _, id, report, len in
             else if CGEventSource.flagsState(.combinedSessionState).contains(.maskCommand) { trigger = "cmd+" + name }
             let act = cfg.action(trigger)
             sideMode[button] = act
+            emit("lateral \(name) pulsado, gesto \(trigger) → \(act == "default" ? "comportamiento normal" : act == "none" ? "nada" : act)")
             if act == "default" { postOther(true, button) }
             else if act != "none" { postKey(act) }
         } else {
@@ -124,6 +147,45 @@ var holdWork: DispatchWorkItem?
 var clickMode: [String: String] = [:]      // clic izquierdo/derecho pulsado con el central
 var tapPort: CFMachPort?
 
+func middleMove(_ p: CGPoint) {
+    if !middleDragging {
+        if hypot(p.x - middleStart.x, p.y - middleStart.y) < CLICK_SLACK { return }
+        middleDragging = true; holdWork?.cancel()
+        emit("arrastre central detectado")
+    }
+    let step = CGFloat(max(30, cfg.step))
+    let dx = p.x - anchorX
+    if abs(dx) >= step {
+        let dir = dx > 0 ? 1 : -1
+        if dir != mLastDir {                 // un cambio por gesto; otro solo si inviertes el sentido
+            fire(dir > 0 ? "drag-right" : "drag-left", cfg.action(dir > 0 ? "drag-right" : "drag-left"))
+            mLastDir = dir
+        }
+        anchorX = p.x
+    }
+    let dy = p.y - middleStart.y
+    if !vertDone, abs(dy) >= VERT_DISTANCE, abs(p.x - middleStart.x) < VERT_DISTANCE {
+        fire(dy < 0 ? "drag-up" : "drag-down", cfg.action(dy < 0 ? "drag-up" : "drag-down"))
+        vertDone = true
+    }
+}
+
+var lastRawDrag = Date.distantPast
+let TYPE_NAMES: [CGEventType: String] = [.otherMouseDown: "central/otro pulsado", .otherMouseUp: "central/otro soltado", .otherMouseDragged: "arrastre con central/otro",
+    .leftMouseDown: "izquierdo pulsado", .leftMouseUp: "izquierdo soltado", .rightMouseDown: "derecho pulsado", .rightMouseUp: "derecho soltado",
+    .rightMouseDragged: "arrastre con derecho", .scrollWheel: "rueda", .mouseMoved: "movimiento"]
+func rawLog(_ type: CGEventType, _ e: CGEvent) {
+    if type == .mouseMoved && !middleDown { return }
+    if type == .otherMouseDragged || type == .rightMouseDragged || type == .mouseMoved {
+        guard Date().timeIntervalSince(lastRawDrag) > 0.25 else { return }
+        lastRawDrag = Date()
+    }
+    let btn = e.getIntegerValueField(.mouseEventButtonNumber)
+    var extra = ""
+    if type == .scrollWheel { extra = " (valor \(e.getIntegerValueField(.scrollWheelEventDeltaAxis1)))" }
+    emit("evento: \(TYPE_NAMES[type] ?? "\(type.rawValue)") [botón \(btn)]\(extra)")
+}
+
 let tapCB: CGEventTapCallBack = { _, type, event, _ in
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
         if let p = tapPort { CGEvent.tapEnable(tap: p, enable: true) }
@@ -132,6 +194,7 @@ let tapCB: CGEventTapCallBack = { _, type, event, _ in
     let pass = Unmanaged.passUnretained(event)
     if event.getIntegerValueField(.eventSourceUserData) == MAGIC { return pass }
     let p = event.location
+    if testMode { rawLog(type, event) }
     switch type {
     case .rightMouseDown where !middleDown:
         rightDown = true; rightChord = false; rightDragging = false; rVertDone = false; rLastDir = 0
@@ -149,16 +212,14 @@ let tapCB: CGEventTapCallBack = { _, type, event, _ in
         if abs(dx) >= step {
             let dir = dx > 0 ? 1 : -1
             if dir != rLastDir {
-                let a = cfg.action(dir > 0 ? "rdrag-right" : "rdrag-left")
-                if isActive(a) { postKey(a) }
+                fire(dir > 0 ? "rdrag-right" : "rdrag-left", cfg.action(dir > 0 ? "rdrag-right" : "rdrag-left"))
                 rLastDir = dir
             }
             rAnchorX = p.x
         }
         let dy = p.y - rightStart.y
         if !rVertDone, abs(dy) >= VERT_DISTANCE, abs(p.x - rightStart.x) < VERT_DISTANCE {
-            let a = cfg.action(dy < 0 ? "rdrag-up" : "rdrag-down")
-            if isActive(a) { postKey(a) }
+            fire(dy < 0 ? "rdrag-up" : "rdrag-down", cfg.action(dy < 0 ? "rdrag-up" : "rdrag-down"))
             rVertDone = true
         }
         return nil
@@ -169,7 +230,7 @@ let tapCB: CGEventTapCallBack = { _, type, event, _ in
         let act = cfg.action(d > 0 ? "middle+scrollup" : "middle+scrolldown")
         if act == "default" { return pass }
         middleChord = true; holdWork?.cancel()
-        if act != "none", Date().timeIntervalSince(lastScroll) > 0.18 { lastScroll = Date(); postKey(act) }
+        if act != "none", Date().timeIntervalSince(lastScroll) > 0.18 { lastScroll = Date(); fire(d > 0 ? "middle+scrollup" : "middle+scrolldown", act) }
         return nil
     case .leftMouseDown, .rightMouseDown:
         guard middleDown else { return pass }
@@ -178,7 +239,7 @@ let tapCB: CGEventTapCallBack = { _, type, event, _ in
         middleChord = true; holdWork?.cancel()
         clickMode[name] = act
         if act == "default" { return pass }
-        if act != "none" { postKey(act) }
+        fire("middle+" + name, act)
         return nil
     case .leftMouseUp, .rightMouseUp:
         let name = type == .leftMouseUp ? "left" : "right"
@@ -195,13 +256,13 @@ let tapCB: CGEventTapCallBack = { _, type, event, _ in
     default: break
     }
     // En los arrastres el número de botón puede no venir informado: nos fiamos del estado del central.
-    guard type == .otherMouseDragged || event.getIntegerValueField(.mouseEventButtonNumber) == 2 else { return pass }
+    guard type == .otherMouseDragged || type == .mouseMoved || event.getIntegerValueField(.mouseEventButtonNumber) == 2 else { return pass }
     switch type {
     case .otherMouseDown where rightDown:
         let act = cfg.action("right+middle")
         if act == "default" { fallthrough }
         rightChord = true; rightMiddleMode = act
-        if act != "none" { postKey(act) }
+        fire("right+middle", act)
         return nil
     case .otherMouseDown:
         middleDown = true; middleChord = false; middleDragging = false; vertDone = false; mLastDir = 0
@@ -212,7 +273,7 @@ let tapCB: CGEventTapCallBack = { _, type, event, _ in
             let w = DispatchWorkItem {
                 if middleDown && !middleDragging && !middleChord {
                     middleChord = true
-                    postKey(cfg.action("middle-hold"))
+                    fire("middle-hold", cfg.action("middle-hold"))
                 }
             }
             holdWork = w
@@ -222,28 +283,7 @@ let tapCB: CGEventTapCallBack = { _, type, event, _ in
     case .otherMouseDragged:
         if rightMiddleMode != nil { return nil }
         guard middleSwallowed else { return pass }
-        if !middleDragging {
-            if hypot(p.x - middleStart.x, p.y - middleStart.y) < CLICK_SLACK { return nil }
-            middleDragging = true; holdWork?.cancel()
-            log("xiaomi-side-buttons: arrastre central (botón \(event.getIntegerValueField(.mouseEventButtonNumber)))")
-        }
-        let step = CGFloat(max(30, cfg.step))
-        let dx = p.x - anchorX
-        if abs(dx) >= step {
-            let dir = dx > 0 ? 1 : -1
-            if dir != mLastDir {                 // un cambio por gesto; otro solo si inviertes el sentido
-                let a = cfg.action(dir > 0 ? "drag-right" : "drag-left")
-                if isActive(a) { postKey(a) }
-                mLastDir = dir
-            }
-            anchorX = p.x
-        }
-        let dy = p.y - middleStart.y
-        if !vertDone, abs(dy) >= VERT_DISTANCE, abs(p.x - middleStart.x) < VERT_DISTANCE {
-            let a = cfg.action(dy < 0 ? "drag-up" : "drag-down")
-            if isActive(a) { postKey(a) }
-            vertDone = true
-        }
+        middleMove(p)
         return nil
     case .otherMouseUp:
         if rightMiddleMode != nil { rightMiddleMode = nil; return nil }
@@ -254,7 +294,7 @@ let tapCB: CGEventTapCallBack = { _, type, event, _ in
             let dbl = cfg.action("middle-double")
             if isActive(dbl), Date().timeIntervalSince(lastMiddleClick) < 0.35 {
                 lastMiddleClick = .distantPast
-                postKey(dbl)                                  // doble clic: acción en vez del segundo clic
+                fire("middle-double", dbl)                    // doble clic: acción en vez del segundo clic
             } else {
                 lastMiddleClick = Date()
                 postOther(true, 2, magic: true, at: middleStart)   // clic normal: se reproduce al soltar
@@ -263,6 +303,10 @@ let tapCB: CGEventTapCallBack = { _, type, event, _ in
         }
         middleDragging = false
         return swallowed ? nil : pass
+    case .mouseMoved:
+        // Plan B: si el sistema no emite "arrastre" con el central, usamos el movimiento normal.
+        if middleDown, middleSwallowed, rightMiddleMode == nil { middleMove(p) }
+        return pass
     default:
         return pass
     }
@@ -288,7 +332,7 @@ func setupHID() {
 }
 
 func setupTap() {
-    let types: [CGEventType] = [.otherMouseDown, .otherMouseUp, .otherMouseDragged, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .rightMouseDragged, .scrollWheel]
+    let types: [CGEventType] = [.otherMouseDown, .otherMouseUp, .otherMouseDragged, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .rightMouseDragged, .scrollWheel, .mouseMoved]
     let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
     guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                                        eventsOfInterest: mask, callback: tapCB, userInfo: nil) else {
@@ -310,4 +354,5 @@ Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in
     if !tapOK { setupTap() }
 }
 Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in reloadIfChanged() }
+Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in updateTestMode() }
 CFRunLoopRun()
