@@ -1,0 +1,5 @@
+_local/
+build/
+xiaomi-side-buttons
+*.bak*
+.DS_Store
