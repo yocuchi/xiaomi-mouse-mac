@@ -19,6 +19,8 @@ let TRIGGERS: [Trigger] = [
     Trigger(id: "middle+forward", label: "Central + Adelante",    group: "Con el botón central pulsado",  def: "ctrl+right"),
     Trigger(id: "middle+left",    label: "Central + clic izquierdo", group: "Con el botón central pulsado", def: "default"),
     Trigger(id: "middle+right",   label: "Central + clic derecho",   group: "Con el botón central pulsado", def: "default"),
+    Trigger(id: "middle+scrollup",   label: "Central + rueda arriba", group: "Con el botón central pulsado", def: "default"),
+    Trigger(id: "middle+scrolldown", label: "Central + rueda abajo",  group: "Con el botón central pulsado", def: "default"),
     Trigger(id: "right+back",     label: "Derecho + Atrás",          group: "Con el botón derecho pulsado", def: "default"),
     Trigger(id: "right+forward",  label: "Derecho + Adelante",       group: "Con el botón derecho pulsado", def: "default"),
     Trigger(id: "right+middle",   label: "Derecho + clic central",   group: "Con el botón derecho pulsado", def: "default"),
