@@ -6,7 +6,7 @@ mkdir -p build
 swiftc -O src/Shared.swift src/main.swift -o build/xiaomi-side-buttons
 # Requisito de firma estable: así macOS no pierde los permisos de Accesibilidad /
 # Monitorización de entrada cada vez que recompilas.
-codesign --force -s - -r='designated => identifier "xiaomi-side-buttons"' build/xiaomi-side-buttons
+codesign --force -s - -i xiaomi-side-buttons -r='designated => identifier "xiaomi-side-buttons"' build/xiaomi-side-buttons
 
 APP="build/Ratón Xiaomi.app"
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS"
