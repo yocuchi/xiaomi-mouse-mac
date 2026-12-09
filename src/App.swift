@@ -43,7 +43,7 @@ struct ActionRow: View {
 
 struct TestZone: View {
     @State private var lines: [String] = []
-    @State private var dry = true
+    @State private var dry = false
     let timer = Timer.publish(every: 0.3, on: .main, in: .common).autoconnect()
     static let flag = "/tmp/xiaomi-test-on", events = "/tmp/xiaomi-events.log"
 
